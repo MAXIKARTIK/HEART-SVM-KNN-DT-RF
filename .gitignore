@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+htmlcov/
+
+# Environment
+.env
+*.local
+
+# ML / data artifacts
+mlruns/
+mlartifacts/
+*.pkl
+*.joblib
+backend/artifacts/*.joblib
+data/chroma/
+chroma/
+
+# Node / frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+
+# OS / editor
+.DS_Store
+*.swp
+.idea/
+.vscode/

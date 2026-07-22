@@ -1,0 +1,140 @@
+# Local full-stack (Requirement 21): `docker compose -f deploy/docker-compose.yml up`.
+# Build context is the repo root so the backend image can COPY backend/, data/, and kb/.
+name: heart-mlops
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+psycopg://heart:heart@postgres:5432/heart
+  REDIS_URL: redis://redis:6379/0
+  MLFLOW_TRACKING_URI: http://mlflow:5000
+  API_KEY: ${API_KEY:-dev-local-key-change-me}
+  CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080}
+  KB_BACKEND: chroma
+  CHROMA_PATH: /data/chroma
+  NIM_API_KEY: ${NIM_API_KEY:-}
+  DISCLAIMER_TEXT: >-
+    This tool is for educational purposes only and is not a certified medical device.
+    It does not provide medical advice, diagnosis, or treatment.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: heart
+      POSTGRES_PASSWORD: heart
+      POSTGRES_DB: heart
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U heart"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.16.2
+    command: >-
+      mlflow server --host 0.0.0.0 --port 5000
+      --backend-store-uri sqlite:////mlflow/mlflow.db
+      --artifacts-destination /mlflow/artifacts
+    volumes:
+      - mlflow:/mlflow
+    ports:
+      - "5001:5000"
+
+  chromadb:
+    image: chromadb/chroma:latest
+    volumes:
+      - chroma:/chroma/chroma
+    ports:
+      - "8001:8000"
+
+  # One-shot: train the four models, register them in MLflow, promote Random Forest,
+  # and write serving artifacts to the shared volume. API waits for this to finish.
+  trainer:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    command: ["python", "-m", "app.ml.train"]
+    environment:
+      <<: *backend-env
+    volumes:
+      - artifacts:/app/artifacts
+    depends_on:
+      mlflow:
+        condition: service_started
+    restart: "no"
+
+  api:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    command: >-
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    environment:
+      <<: *backend-env
+    volumes:
+      - artifacts:/app/artifacts
+      - chroma-data:/data/chroma
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      trainer:
+        condition: service_completed_successfully
+
+  worker:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    command: ["celery", "-A", "app.tasks.celery_app", "worker", "--loglevel=info"]
+    environment:
+      <<: *backend-env
+    volumes:
+      - artifacts:/app/artifacts
+      - chroma-data:/data/chroma
+    depends_on:
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_started
+
+  beat:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    command: ["celery", "-A", "app.tasks.celery_app", "beat", "--loglevel=info"]
+    environment:
+      <<: *backend-env
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: frontend/Dockerfile
+    environment:
+      API_UPSTREAM: api:8000
+      API_KEY: ${API_KEY:-dev-local-key-change-me}
+    ports:
+      - "8080:80"
+    depends_on:
+      api:
+        condition: service_started
+
+volumes:
+  pgdata:
+  mlflow:
+  chroma:
+  chroma-data:
+  artifacts:

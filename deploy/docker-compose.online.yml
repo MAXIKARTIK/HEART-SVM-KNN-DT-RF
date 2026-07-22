@@ -1,0 +1,74 @@
+# Online profile (Requirement 24): runs on the AWS free-window t3.small VM. Postgres, Redis,
+# and MLflow are replaced by managed free services purely via environment variables (Neon,
+# Upstash, DagsHub). The SPA is hosted on Cloudflare Pages; Caddy here only proxies /api with
+# automatic HTTPS and injects the API key. Populate .env on the VM before `docker compose up`.
+name: heart-mlops-online
+
+x-backend-env: &backend-env
+  DATABASE_URL: ${DATABASE_URL}           # Neon Postgres (sslmode=require)
+  REDIS_URL: ${REDIS_URL}                 # Upstash (rediss://)
+  MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI}   # DagsHub MLflow
+  MLFLOW_TRACKING_USERNAME: ${MLFLOW_TRACKING_USERNAME}
+  MLFLOW_TRACKING_PASSWORD: ${MLFLOW_TRACKING_PASSWORD}
+  API_KEY: ${API_KEY}
+  CORS_ORIGIN: ${CORS_ORIGIN}             # https://<app>.pages.dev
+  KB_BACKEND: ${KB_BACKEND:-chroma}
+  CHROMA_PATH: /data/chroma
+  NIM_API_KEY: ${NIM_API_KEY:-}
+  NIM_BASE_URL: ${NIM_BASE_URL:-https://integrate.api.nvidia.com/v1}
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    command: >-
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    environment:
+      <<: *backend-env
+    volumes:
+      - chroma-data:/data/chroma
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    command: ["celery", "-A", "app.tasks.celery_app", "worker", "--loglevel=info"]
+    environment:
+      <<: *backend-env
+    volumes:
+      - chroma-data:/data/chroma
+    restart: unless-stopped
+
+  beat:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    command: ["celery", "-A", "app.tasks.celery_app", "beat", "--loglevel=info"]
+    environment:
+      <<: *backend-env
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      DOMAIN: ${DOMAIN}                   # api.<your-domain> for auto-HTTPS
+      API_KEY: ${API_KEY}
+      API_UPSTREAM: api:8000
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  chroma-data:
+  caddy-data:
+  caddy-config:

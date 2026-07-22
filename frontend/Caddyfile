@@ -1,0 +1,22 @@
+# Frontend container reverse proxy (local Compose): serve the SPA and proxy /api to the API,
+# injecting the API key server-side so it never reaches the browser (Requirement 11.4).
+{
+	auto_https off
+	admin off
+}
+
+:80 {
+	encode gzip
+
+	handle /api/* {
+		reverse_proxy {$API_UPSTREAM:api:8000} {
+			header_up X-API-Key {$API_KEY}
+		}
+	}
+
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

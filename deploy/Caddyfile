@@ -1,0 +1,17 @@
+# VM reverse proxy for the online deployment (Requirement 20.4, 24). Terminates HTTPS with an
+# automatically provisioned/renewed Let's Encrypt certificate for {$DOMAIN} and proxies /api to
+# the API container, injecting the API key server-side. The SPA itself is hosted on Cloudflare
+# Pages and calls this origin over HTTPS.
+{$DOMAIN} {
+	encode gzip
+
+	handle /api/* {
+		reverse_proxy {$API_UPSTREAM:api:8000} {
+			header_up X-API-Key {$API_KEY}
+		}
+	}
+
+	handle {
+		respond "Heart Disease MLOps API. The web UI is hosted on Cloudflare Pages." 200
+	}
+}
